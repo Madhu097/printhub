@@ -1126,9 +1126,18 @@ app.patch(
 app.get(
   "/api/settings/customer-qr",
   requireAdmin,
-  safeHandler(async (_req, res) => {
+  safeHandler(async (req, res) => {
     const db = getStore();
-    const base = db.settings.publicUrl || db.settings.localUrl || env.shopLocalUrl;
+    const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    const envHttpsOrigin = allowedOrigins.find((o) => /^https:\/\//i.test(o)) ?? "";
+    const queryBase = typeof req.query.baseUrl === "string" ? req.query.baseUrl.trim() : "";
+    const base =
+      db.settings.publicUrl?.trim() ||
+      queryBase ||
+      originHeader ||
+      envHttpsOrigin ||
+      db.settings.localUrl?.trim() ||
+      env.shopLocalUrl;
     const url = `${base.replace(/\/$/, "")}/#/order`;
     const image = await QRCode.toDataURL(url, { errorCorrectionLevel: "M", margin: 2, width: 360 });
     res.json({ url, image });
