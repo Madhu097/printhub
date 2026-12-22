@@ -78,7 +78,13 @@ const io = new Server(httpServer, {
   cors: { origin: corsOriginCheck, credentials: true },
 });
 
-app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    frameguard: false,
+  })
+);
 app.use(cors({ origin: corsOriginCheck, credentials: true }));
 app.use(express.json({ limit: "25mb" }));
 app.use(

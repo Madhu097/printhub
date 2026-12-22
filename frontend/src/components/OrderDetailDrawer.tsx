@@ -23,7 +23,7 @@ import {
 } from "../api";
 import type { Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus } from "../types";
 
-export function printUploadedFile(item: OrderItem) {
+export async function printUploadedFile(item: OrderItem) {
   if (!item.documentId) return;
   const url = apiUrl(`/api/uploads/${item.documentId}`);
   const isImage =
@@ -45,27 +45,36 @@ export function printUploadedFile(item: OrderItem) {
     return;
   }
 
-  // PDF / text / browser-printable document
-  const iframe = document.createElement("iframe");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = "0";
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  iframe.src = url;
-  iframe.onload = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } catch {
-      window.open(url, "_blank");
-    }
-    setTimeout(() => {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 60_000);
-  };
-  document.body.appendChild(iframe);
+  // Fetch cross-origin file as a same-origin Blob URL so Chrome/Edge allow printing in an iframe
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.src = blobUrl;
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        window.open(url, "_blank");
+      }
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        URL.revokeObjectURL(blobUrl);
+      }, 60_000);
+    };
+    document.body.appendChild(iframe);
+  } catch {
+    window.open(url, "_blank");
+  }
 }
 
 interface Props {
