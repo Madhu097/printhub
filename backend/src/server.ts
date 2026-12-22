@@ -111,6 +111,25 @@ if (postgresConnected && env.databaseUrl) {
 
 app.use(session(sessionConfig));
 
+// Hydrate req.session.user from Authorization: Bearer token when cookies are blocked
+app.use((req, _res, next) => {
+  if (!req.session.user) {
+    const auth = req.headers.authorization;
+    if (auth && auth.startsWith("Bearer ")) {
+      const parsed = verifyAuthToken(auth.slice(7).trim());
+      if (parsed) {
+        req.session.user = {
+          id: parsed.id,
+          role: parsed.role,
+          email: parsed.email,
+          displayName: parsed.displayName,
+        };
+      }
+    }
+  }
+  next();
+});
+
 const safeHandler =
   (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown> | unknown) =>
   (req: Request, res: Response, next: NextFunction) => {
@@ -133,6 +152,39 @@ function sanitizeUser(u: {
     isActive: u.isActive,
     createdAt: u.createdAt,
   };
+}
+
+// Signed stateless auth token fallback so cross-origin Vercel -> Render logins
+// work reliably even when browsers block third-party cookies.
+interface TokenPayload {
+  id: string;
+  role: Role;
+  email: string;
+  displayName: string;
+  exp: number;
+}
+
+function signAuthToken(user: { id: string; role: Role; email: string; displayName: string }): string {
+  const payload: TokenPayload = { ...user, exp: Date.now() + 12 * 60 * 60 * 1000 };
+  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", env.sessionSecret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function verifyAuthToken(token: string): TokenPayload | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 2) return null;
+    const [body, sig] = parts;
+    const expected = crypto.createHmac("sha256", env.sessionSecret).update(body).digest("base64url");
+    if (sig.length !== expected.length) return null;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as TokenPayload;
+    if (!data.exp || Date.now() > data.exp) return null;
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 function buildUpiLink(upiId: string, merchantName: string, amount: number, token: string): string {
@@ -210,9 +262,10 @@ app.post(
       email: user.email,
       displayName: user.displayName,
     };
+    const token = signAuthToken(req.session.user);
     addAudit(user.id, user.displayName, "LOGIN", "session", { email: user.email });
     saveStore();
-    res.json({ user: req.session.user });
+    res.json({ user: req.session.user, token });
   })
 );
 
@@ -1173,9 +1226,19 @@ if (process.env.NODE_ENV === "production") {
     path.resolve(here, "../../../frontend/dist"),
     path.resolve(here, "../../frontend/dist"),
   ];
-  const frontend = candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
-  app.use(express.static(frontend));
-  app.get("*", (_req, res) => res.sendFile(path.join(frontend, "index.html")));
+  const frontend = candidates.find((p) => fs.existsSync(path.join(p, "index.html")));
+  if (frontend) {
+    app.use(express.static(frontend));
+    app.get("*", (_req, res) => res.sendFile(path.join(frontend, "index.html")));
+  } else {
+    app.get("/", (_req, res) =>
+      res.json({
+        status: "ok",
+        service: "Vinayaka PrintHub API",
+        health: "/api/health",
+      })
+    );
+  }
 }
 
 // Central error handler (prevents unhandled crashes & Failed to fetch)

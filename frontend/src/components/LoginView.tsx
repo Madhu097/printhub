@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, Lock, ShieldCheck } from "lucide-react";
-import { apiFetch } from "../api";
+import { apiFetch, setAuthToken } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import type { SessionUser } from "../types";
 
@@ -20,10 +20,11 @@ export function LoginView({ onLogin, onBackToPortal }: Props) {
     setError("");
     setLoading(true);
     try {
-      const res = await apiFetch<{ user: SessionUser }>("/api/auth/login", {
+      const res = await apiFetch<{ user: SessionUser; token?: string }>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
+      if (res.token) setAuthToken(res.token);
       onLogin(res.user);
     } catch (err) {
       setError((err as Error).message);

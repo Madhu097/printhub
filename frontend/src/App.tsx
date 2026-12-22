@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "./api";
+import { apiFetch, setAuthToken } from "./api";
 import { AdminShell } from "./components/AdminShell";
 import { CustomerPortal } from "./components/CustomerPortal";
 import { LoginView } from "./components/LoginView";
@@ -72,7 +72,8 @@ export function App() {
       user={meQ.data.user}
       onOpenPortal={() => navigate("order")}
       onLogout={async () => {
-        await apiFetch("/api/auth/logout", { method: "POST" });
+        await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+        setAuthToken(null);
         qc.invalidateQueries({ queryKey: ["me"] });
       }}
     />
