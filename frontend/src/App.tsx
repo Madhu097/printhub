@@ -37,12 +37,7 @@ export function App() {
   });
 
   if (view === "order" || view === "track") {
-    return (
-      <CustomerPortal
-        initialMode={view}
-        onOpenAdmin={() => navigate("admin")}
-      />
-    );
+    return <CustomerPortal initialMode={view} />;
   }
 
   if (meQ.isLoading) {

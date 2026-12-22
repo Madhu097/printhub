@@ -6,7 +6,6 @@ import {
   Clock,
   FileText,
   Layers,
-  Lock,
   Printer,
   QrCode,
   Search,
@@ -21,11 +20,10 @@ import { BrandLogo } from "./BrandLogo";
 import type { FulfillmentType, Order, OrderItemInput, OrderQuote, PublicConfig } from "../types";
 
 interface Props {
-  onOpenAdmin: () => void;
   initialMode?: "order" | "track";
 }
 
-export function CustomerPortal({ onOpenAdmin, initialMode = "order" }: Props) {
+export function CustomerPortal({ initialMode = "order" }: Props) {
   const [mode, setMode] = useState<"order" | "track" | "done">(initialMode);
   const [items, setItems] = useState<OrderItemInput[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -414,10 +412,6 @@ export function CustomerPortal({ onOpenAdmin, initialMode = "order" }: Props) {
               onClick={() => setMode("track")}
             >
               Track Order
-            </button>
-            <button type="button" className="pf-btn-secondary ml-1" onClick={onOpenAdmin}>
-              <Lock className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Admin Dashboard</span>
             </button>
           </div>
         </div>
