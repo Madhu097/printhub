@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+*.log
+data/
+uploads/
+processed/
+previews/
+print-ready/
+temporary/
+receipts/
+backups/
+logs/

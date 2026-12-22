@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  STAFF
+}
+
+enum NotificationType {
+  ORDER
+  SYSTEM
+  PAYMENT
+}
+
+enum OrderStatus {
+  PENDING
+  PRINTING
+  READY
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum PaymentMethod {
+  UPI
+  CASH
+  CARD
+}
+
+enum FulfillmentType {
+  PICKUP
+  DELIVERY
+}
+
+enum PrinterStatus {
+  ONLINE
+  PRINTING
+  LOW_PAPER
+  OFFLINE
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  displayName   String
+  passwordHash  String
+  role          Role           @default(STAFF)
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  auditLogs     AuditLog[]
+  notifications Notification[]
+}
+
+model ShopSetting {
+  id                 Int      @id @default(1)
+  shopName           String   @default("Vinayaka PrintHub")
+  tagline            String   @default("Smart Printing & Xerox Center")
+  phone              String?
+  address            String?
+  localUrl           String?
+  publicUrl          String?
+  storagePath        String   @default("D:/PrintFlowData")
+  merchantName       String?
+  merchantUpiId      String?
+  deliveryRadiusKm   Decimal  @default(10) @db.Decimal(5, 2)
+  voiceNotifications Boolean  @default(false)
+  currencySymbol     String   @default("₹")
+  isOpen             Boolean  @default(true)
+  closedMessage      String   @default("Shop is currently closed. Please check back during working hours.")
+  updatedAt          DateTime @updatedAt
+}
+
+model PriceRule {
+  id                Int      @id @default(1)
+  bwSingleA4        Decimal  @default(2) @db.Decimal(8, 2)
+  bwDoubleA4        Decimal  @default(3) @db.Decimal(8, 2)
+  colorSingleA4     Decimal  @default(10) @db.Decimal(8, 2)
+  colorDoubleA4     Decimal  @default(18) @db.Decimal(8, 2)
+  a3Multiplier      Decimal  @default(2) @db.Decimal(5, 2)
+  legalMultiplier   Decimal  @default(1.25) @db.Decimal(5, 2)
+  photo4x6          Decimal  @default(25) @db.Decimal(8, 2)
+  bindingStapled    Decimal  @default(5) @db.Decimal(8, 2)
+  bindingSpiral     Decimal  @default(35) @db.Decimal(8, 2)
+  bindingHardbound  Decimal  @default(180) @db.Decimal(8, 2)
+  laminationSingle  Decimal  @default(25) @db.Decimal(8, 2)
+  laminationDouble  Decimal  @default(40) @db.Decimal(8, 2)
+  bulkThreshold     Int      @default(50)
+  bulkDiscountPct   Decimal  @default(10) @db.Decimal(5, 2)
+  expressFee        Decimal  @default(20) @db.Decimal(8, 2)
+  deliveryBaseFee   Decimal  @default(20) @db.Decimal(8, 2)
+  deliveryPerKm     Decimal  @default(8) @db.Decimal(8, 2)
+  updatedAt         DateTime @updatedAt
+}
+
+model Order {
+  id              String          @id @default(cuid())
+  token           String          @unique
+  source          String          @default("CUSTOMER")
+  customerName    String
+  customerPhone   String?
+  status          OrderStatus     @default(PENDING)
+  fulfillment     FulfillmentType @default(PICKUP)
+  deliveryAddress String?
+  deliveryKm      Decimal         @default(0) @db.Decimal(6, 2)
+  deliveryFee     Decimal         @default(0) @db.Decimal(8, 2)
+  isExpress       Boolean         @default(false)
+  expressFee      Decimal         @default(0) @db.Decimal(8, 2)
+  discount        Decimal         @default(0) @db.Decimal(8, 2)
+  subtotal        Decimal         @default(0) @db.Decimal(10, 2)
+  totalAmount     Decimal         @default(0) @db.Decimal(10, 2)
+  notes           String?
+  paymentStatus   PaymentStatus   @default(UNPAID)
+  paymentMethod   PaymentMethod   @default(UPI)
+  paymentRef      String?
+  items           OrderItem[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  id           String   @id @default(cuid())
+  orderId      String
+  fileName     String
+  documentId   String?
+  pageCount    Int      @default(1)
+  pageRange    String   @default("All")
+  copies       Int      @default(1)
+  colorMode    String   @default("BW")
+  sides        String   @default("SINGLE")
+  paperSize    String   @default("A4")
+  binding      String   @default("NONE")
+  lamination   String   @default("NONE")
+  unitPrice    Decimal  @default(0) @db.Decimal(8, 2)
+  lineTotal    Decimal  @default(0) @db.Decimal(10, 2)
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Document {
+  id           String   @id @default(cuid())
+  originalName String
+  storedName   String
+  mimeType     String
+  sizeBytes    Int
+  pageCount    Int      @default(1)
+  createdAt    DateTime @default(now())
+}
+
+model Printer {
+  id         String        @id @default(cuid())
+  name       String
+  model      String
+  type       String        @default("MONO_LASER")
+  status     PrinterStatus @default(ONLINE)
+  tonerPct   Int           @default(80)
+  paperPct   Int           @default(85)
+  pagesToday Int           @default(0)
+  updatedAt  DateTime      @updatedAt
+}
+
+model InventoryItem {
+  id        String   @id @default(cuid())
+  name      String
+  category  String
+  unit      String
+  quantity  Int      @default(0)
+  minLevel  Int      @default(5)
+  unitCost  Decimal  @default(0) @db.Decimal(10, 2)
+  updatedAt DateTime @updatedAt
+}
+
+model Expense {
+  id        String   @id @default(cuid())
+  title     String
+  category  String
+  amount    Decimal  @db.Decimal(10, 2)
+  note      String?
+  date      DateTime @default(now())
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  resource  String
+  detail    Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String?
+  type      NotificationType @default(SYSTEM)
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  user      User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

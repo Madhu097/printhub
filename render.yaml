@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: vinayaka-printhub-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install --include=dev && npm run prisma:generate && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FORCE_SECURE_COOKIE
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: ADMIN_EMAIL
+        value: admin@printflow.local
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: PRINTFLOW_DATA_DIR
+        value: /tmp/printflow-data
