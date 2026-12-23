@@ -81,6 +81,8 @@ async function createSeedState(): Promise<DatabaseState> {
       currencySymbol: "₹",
       isOpen: true,
       closedMessage: "Shop is currently closed. Please check back during working hours.",
+      shopImageUrl: "",
+      showWelcomePopup: true,
       updatedAt: now,
     },
     priceRules,
@@ -126,6 +128,12 @@ export async function initStore(): Promise<DatabaseState> {
       if (typeof state.settings.isOpen !== "boolean") state.settings.isOpen = true;
       if (typeof state.settings.closedMessage !== "string") {
         state.settings.closedMessage = "Shop is currently closed. Please check back during working hours.";
+      }
+      if (typeof state.settings.shopImageUrl !== "string") {
+        state.settings.shopImageUrl = "";
+      }
+      if (typeof state.settings.showWelcomePopup !== "boolean") {
+        state.settings.showWelcomePopup = true;
       }
       if (!Array.isArray(state.paperUsageLog)) state.paperUsageLog = [];
       for (const item of state.inventory) {

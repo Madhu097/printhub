@@ -6,10 +6,13 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   FileText,
+  ImagePlus,
   IndianRupee,
   Layers,
   Minus,
+  Pencil,
   Plus,
   Printer as PrinterIcon,
   QrCode,
@@ -22,6 +25,8 @@ import {
 import { printUploadedFile } from "./OrderDetailDrawer";
 import {
   apiFetch,
+  apiUrl,
+  fileToBase64,
   fmtMoney,
   getTonerYieldPages,
   getTrayCapacity,
@@ -694,16 +699,39 @@ export function OrdersQueueView({
 }
 
 // ---------------------------------------------------------------------------
-// 3. Printers & Devices
+// 3. Printers & Devices (Full CRUD)
 // ---------------------------------------------------------------------------
 export function PrintersView({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
   const printersQ = useQuery({ queryKey: ["printers"], queryFn: () => apiFetch<Printer[]>("/api/printers") });
   const [name, setName] = useState("");
   const [model, setModel] = useState("");
+  const [type, setType] = useState<Printer["type"]>("MONO_LASER");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<Partial<Printer>>({});
 
   async function updatePrinter(id: string, patch: Partial<Printer>) {
     await apiFetch(`/api/printers/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    qc.invalidateQueries({ queryKey: ["printers"] });
+    qc.invalidateQueries({ queryKey: ["analytics"] });
+  }
+
+  async function saveEdit(id: string) {
+    await updatePrinter(id, {
+      name: editForm.name,
+      model: editForm.model,
+      type: editForm.type,
+      status: editForm.status,
+      tonerPct: Number(editForm.tonerPct ?? 0),
+      paperPct: Number(editForm.paperPct ?? 0),
+    });
+    setEditingId(null);
+    setEditForm({});
+  }
+
+  async function deletePrinter(id: string, printerName: string) {
+    if (!window.confirm(`Delete printer "${printerName}"?`)) return;
+    await apiFetch(`/api/printers/${id}`, { method: "DELETE" });
     qc.invalidateQueries({ queryKey: ["printers"] });
     qc.invalidateQueries({ queryKey: ["analytics"] });
   }
@@ -713,138 +741,267 @@ export function PrintersView({ isAdmin }: { isAdmin: boolean }) {
     if (!name.trim()) return;
     await apiFetch("/api/printers", {
       method: "POST",
-      body: JSON.stringify({ name, model: model || "Laser Printer" }),
+      body: JSON.stringify({ name: name.trim(), model: model.trim() || "Laser Printer", type }),
     });
     setName("");
     setModel("");
+    setType("MONO_LASER");
     qc.invalidateQueries({ queryKey: ["printers"] });
+    qc.invalidateQueries({ queryKey: ["analytics"] });
   }
+
+  const printers = printersQ.data ?? [];
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-slate-900">Printers & Devices</h2>
-        <p className="text-sm text-slate-500">Monitor toner, paper trays and machine availability</p>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {(printersQ.data ?? []).map((p) => {
-          const meta = PRINTER_STATUS_META[p.status];
-          const trayCap = getTrayCapacity(p.type);
-          const sheetsInTray = Math.round((trayCap * p.paperPct) / 100);
-          const tonerYield = Math.round((getTonerYieldPages(p.type) * p.tonerPct) / 100);
-          return (
-            <div key={p.id} className="pf-card p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
-                    <PrinterIcon className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">{p.name}</h3>
-                    <p className="text-xs text-slate-500">
-                      {p.model} · {p.type.replace("_", " ")}
-                    </p>
-                  </div>
-                </div>
-                <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${meta.badge}`}>
-                  {meta.label}
-                </span>
-              </div>
-
-              <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-center text-xs">
-                <div>
-                  <p className="text-[10px] font-medium uppercase text-slate-500">Sheets Left</p>
-                  <p className="font-mono-num font-bold text-slate-900">~{sheetsInTray}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-medium uppercase text-slate-500">Toner Yield</p>
-                  <p className="font-mono-num font-bold text-slate-900">~{tonerYield} pg</p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-medium uppercase text-slate-500">Printed Today</p>
-                  <p className="font-mono-num font-bold text-blue-700">{p.pagesToday}</p>
-                </div>
-              </div>
-
-              <div className="mt-4 space-y-3">
-                <div>
-                  <div className="mb-1 flex justify-between text-xs text-slate-600">
-                    <span>Toner / Ink (~{tonerYield.toLocaleString("en-IN")} pages left)</span>
-                    <span className="font-mono-num font-semibold">{p.tonerPct}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full ${p.tonerPct < 25 ? "bg-rose-500" : "bg-blue-600"}`}
-                      style={{ width: `${p.tonerPct}%` }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-xs text-slate-600">
-                    <span>Paper Tray (~{sheetsInTray} / {trayCap} sheets)</span>
-                    <span className="font-mono-num font-semibold">{p.paperPct}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full ${p.paperPct < 25 ? "bg-amber-500" : "bg-emerald-600"}`}
-                      style={{ width: `${p.paperPct}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                {(["ONLINE", "PRINTING", "LOW_PAPER", "OFFLINE"] as PrinterStatus[]).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => updatePrinter(p.id, { status: st })}
-                    className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
-                      p.status === st
-                        ? "border-blue-600 bg-blue-50 text-blue-700"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {PRINTER_STATUS_META[st].label}
-                  </button>
-                ))}
-                <div className="ml-auto flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => updatePrinter(p.id, { paperPct: 100, status: "ONLINE" })}
-                    className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                  >
-                    Refill Tray
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updatePrinter(p.id, { tonerPct: 100 })}
-                    className="text-[11px] font-semibold text-blue-700 hover:underline"
-                  >
-                    Replace Toner
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        <h2 className="text-xl font-bold text-slate-900">Printers &amp; Devices</h2>
+        <p className="text-sm text-slate-500">Add, edit, monitor toner/paper trays, or remove shop printers</p>
       </div>
 
       {isAdmin && (
-        <form onSubmit={addPrinter} className="pf-card flex flex-wrap items-end gap-3 p-5">
-          <div className="min-w-[200px] flex-1">
-            <label className="pf-label">Add New Printer</label>
-            <input className="pf-input" placeholder="e.g. Brother HL-L5200DW" value={name} onChange={(e) => setName(e.target.value)} />
+        <form onSubmit={addPrinter} className="pf-card grid gap-3 p-5 sm:grid-cols-4">
+          <div>
+            <label className="pf-label">Printer Name *</label>
+            <input className="pf-input" placeholder="e.g. Xerox AltaLink B8145" value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
-          <div className="min-w-[180px] flex-1">
-            <label className="pf-label">Description</label>
+          <div>
+            <label className="pf-label">Model / Description</label>
             <input className="pf-input" placeholder="Duplex Mono Laser" value={model} onChange={(e) => setModel(e.target.value)} />
           </div>
-          <button type="submit" className="pf-btn-primary">
-            <Plus className="h-4 w-4" /> Add Printer
-          </button>
+          <div>
+            <label className="pf-label">Printer Type</label>
+            <select className="pf-select" value={type} onChange={(e) => setType(e.target.value as Printer["type"])}>
+              <option value="MONO_LASER">Mono Laser (B&amp;W)</option>
+              <option value="COLOR_LASER">Color Laser</option>
+              <option value="WIDE_FORMAT">Wide Format / A3</option>
+              <option value="PHOTO">Photo Printer</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button type="submit" className="pf-btn-primary w-full">
+              <Plus className="h-4 w-4" /> Add Printer
+            </button>
+          </div>
         </form>
+      )}
+
+      {printers.length === 0 ? (
+        <div className="pf-card p-8 text-center text-sm text-slate-500">
+          No printers added yet. {isAdmin ? "Add your first shop printer above." : "Ask an admin to add printers."}
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {printers.map((p) => {
+            const meta = PRINTER_STATUS_META[p.status];
+            const trayCap = getTrayCapacity(p.type);
+            const sheetsInTray = Math.round((trayCap * p.paperPct) / 100);
+            const tonerYield = Math.round((getTonerYieldPages(p.type) * p.tonerPct) / 100);
+            const isEditing = editingId === p.id;
+
+            return (
+              <div key={p.id} className="pf-card p-5">
+                {isEditing ? (
+                  <div className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="pf-label">Name</label>
+                        <input
+                          className="pf-input"
+                          value={editForm.name ?? ""}
+                          onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="pf-label">Model</label>
+                        <input
+                          className="pf-input"
+                          value={editForm.model ?? ""}
+                          onChange={(e) => setEditForm({ ...editForm, model: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="pf-label">Type</label>
+                        <select
+                          className="pf-select"
+                          value={editForm.type ?? p.type}
+                          onChange={(e) => setEditForm({ ...editForm, type: e.target.value as Printer["type"] })}
+                        >
+                          <option value="MONO_LASER">Mono Laser</option>
+                          <option value="COLOR_LASER">Color Laser</option>
+                          <option value="WIDE_FORMAT">Wide Format</option>
+                          <option value="PHOTO">Photo</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="pf-label">Status</label>
+                        <select
+                          className="pf-select"
+                          value={editForm.status ?? p.status}
+                          onChange={(e) => setEditForm({ ...editForm, status: e.target.value as PrinterStatus })}
+                        >
+                          <option value="ONLINE">Online</option>
+                          <option value="PRINTING">Printing</option>
+                          <option value="LOW_PAPER">Low Paper</option>
+                          <option value="OFFLINE">Offline</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="pf-label">Toner %</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          className="pf-input font-mono-num"
+                          value={editForm.tonerPct ?? p.tonerPct}
+                          onChange={(e) => setEditForm({ ...editForm, tonerPct: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div>
+                        <label className="pf-label">Paper Tray %</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          className="pf-input font-mono-num"
+                          value={editForm.paperPct ?? p.paperPct}
+                          onChange={(e) => setEditForm({ ...editForm, paperPct: Number(e.target.value) })}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                      <button type="button" className="pf-btn-secondary text-xs" onClick={() => setEditingId(null)}>
+                        Cancel
+                      </button>
+                      <button type="button" className="pf-btn-primary text-xs" onClick={() => saveEdit(p.id)}>
+                        Save Changes
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                          <PrinterIcon className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">{p.name}</h3>
+                          <p className="text-xs text-slate-500">
+                            {p.model} · {p.type.replace("_", " ")}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${meta.badge}`}>
+                          {meta.label}
+                        </span>
+                        {isAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              title="Edit printer"
+                              onClick={() => {
+                                setEditingId(p.id);
+                                setEditForm({ ...p });
+                              }}
+                              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-blue-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete printer"
+                              onClick={() => deletePrinter(p.id, p.name)}
+                              className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-center text-xs">
+                      <div>
+                        <p className="text-[10px] font-medium uppercase text-slate-500">Sheets Left</p>
+                        <p className="font-mono-num font-bold text-slate-900">~{sheetsInTray}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium uppercase text-slate-500">Toner Yield</p>
+                        <p className="font-mono-num font-bold text-slate-900">~{tonerYield} pg</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium uppercase text-slate-500">Printed Today</p>
+                        <p className="font-mono-num font-bold text-blue-700">{p.pagesToday}</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 space-y-3">
+                      <div>
+                        <div className="mb-1 flex justify-between text-xs text-slate-600">
+                          <span>Toner / Ink (~{tonerYield.toLocaleString("en-IN")} pages left)</span>
+                          <span className="font-mono-num font-semibold">{p.tonerPct}%</span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${p.tonerPct < 25 ? "bg-rose-500" : "bg-blue-600"}`}
+                            style={{ width: `${p.tonerPct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-xs text-slate-600">
+                          <span>Paper Tray (~{sheetsInTray} / {trayCap} sheets)</span>
+                          <span className="font-mono-num font-semibold">{p.paperPct}%</span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${p.paperPct < 25 ? "bg-amber-500" : "bg-emerald-600"}`}
+                            style={{ width: `${p.paperPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                      {(["ONLINE", "PRINTING", "LOW_PAPER", "OFFLINE"] as PrinterStatus[]).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => updatePrinter(p.id, { status: st })}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                            p.status === st
+                              ? "border-blue-600 bg-blue-50 text-blue-700"
+                              : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          {PRINTER_STATUS_META[st].label}
+                        </button>
+                      ))}
+                      <div className="ml-auto flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => updatePrinter(p.id, { paperPct: 100, status: "ONLINE" })}
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          Refill Tray
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updatePrinter(p.id, { tonerPct: 100 })}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          Replace Toner
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -1366,11 +1523,109 @@ export function SettingsQrView({ health }: { health?: HealthInfo }) {
     queryKey: ["customer-qr"],
     queryFn: () => apiFetch<{ url: string; image: string }>("/api/settings/customer-qr"),
   });
+  const storageQ = useQuery({
+    queryKey: ["storage-stats"],
+    queryFn: () =>
+      apiFetch<{
+        source: "POSTGRESQL" | "LOCAL_STORE";
+        database: { usedMb: number; limitMb: number; remainingMb: number; usedPct: number; usedBytes: number };
+        uploads: { filesCount: number; usedMb: number; limitMb: number; remainingMb: number; usedPct: number };
+        counts: {
+          orders: number;
+          documents: number;
+          printers: number;
+          inventory: number;
+          expenses: number;
+          users: number;
+          auditLogs: number;
+          notifications: number;
+        };
+      }>("/api/admin/storage-stats"),
+    refetchInterval: 30000,
+  });
+  const filesQ = useQuery({
+    queryKey: ["admin-files"],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string;
+          originalName: string;
+          mimeType: string;
+          sizeBytes: number;
+          pageCount: number;
+          createdAt: string;
+          linkedOrderToken: string | null;
+          linkedOrderStatus: OrderStatus | null;
+        }>
+      >("/api/admin/files"),
+  });
+  const [cleanupMsg, setCleanupMsg] = useState("");
+  const [cleaning, setCleaning] = useState(false);
+
+  async function deleteSingleFile(id: string, fileName: string) {
+    if (!window.confirm(`Delete uploaded file "${fileName}" to free up storage? (Order history is kept.)`)) {
+      return;
+    }
+    const res = await apiFetch<{ freedMb: number }>(`/api/admin/files/${id}`, { method: "DELETE" });
+    setCleanupMsg(`Deleted "${fileName}" — freed ${res.freedMb.toFixed(2)} MB.`);
+    qc.invalidateQueries({ queryKey: ["admin-files"] });
+    qc.invalidateQueries({ queryKey: ["storage-stats"] });
+    qc.invalidateQueries({ queryKey: ["orders"] });
+  }
+
+  async function cleanupCompletedFiles() {
+    if (
+      !window.confirm(
+        "Delete all uploaded files from Completed / Cancelled orders? Active queue files and your shop photo will NOT be deleted."
+      )
+    ) {
+      return;
+    }
+    setCleaning(true);
+    try {
+      const res = await apiFetch<{ deletedCount: number; freedMb: number }>(
+        "/api/admin/files/cleanup-completed",
+        { method: "POST" }
+      );
+      setCleanupMsg(
+        res.deletedCount > 0
+          ? `Deleted ${res.deletedCount} file(s) — freed ${res.freedMb.toFixed(2)} MB.`
+          : "No completed or unused files to delete."
+      );
+      qc.invalidateQueries({ queryKey: ["admin-files"] });
+      qc.invalidateQueries({ queryKey: ["storage-stats"] });
+      qc.invalidateQueries({ queryKey: ["orders"] });
+    } finally {
+      setCleaning(false);
+    }
+  }
   const [form, setForm] = useState<ShopSetting | null>(null);
   const [saved, setSaved] = useState(false);
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [previewPopup, setPreviewPopup] = useState(false);
 
   const data = form ?? settingsQ.data;
   if (!data) return <p className="text-sm text-slate-500">Loading settings…</p>;
+
+  async function handleShopImageUpload(file: File | undefined) {
+    if (!file || !data) return;
+    setUploadingImg(true);
+    try {
+      const dataBase64 = await fileToBase64(file);
+      const doc = await apiFetch<{ previewUrl: string }>("/api/uploads", {
+        method: "POST",
+        body: JSON.stringify({ fileName: file.name, mimeType: file.type, dataBase64 }),
+      });
+      setForm({ ...data, shopImageUrl: doc.previewUrl });
+    } finally {
+      setUploadingImg(false);
+    }
+  }
+
+  function triggerPreview() {
+    setPreviewPopup(true);
+    setTimeout(() => setPreviewPopup(false), 2000);
+  }
 
   async function save() {
     if (!data) return;
@@ -1422,6 +1677,100 @@ export function SettingsQrView({ health }: { health?: HealthInfo }) {
               {data.isOpen !== false ? "OPEN FOR ORDERS" : "CLOSED"}
             </button>
           </div>
+
+          {/* QR Welcome Popup Editor */}
+          <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900">QR Welcome Popup (2 Seconds)</p>
+                <p className="text-xs text-slate-600">
+                  Shows your shop photo, name &amp; address for 2 seconds when customers scan the QR code.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={triggerPreview} className="pf-btn-secondary px-3 py-1 text-xs">
+                  <Eye className="h-3.5 w-3.5" /> Preview Popup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...data, showWelcomePopup: data.showWelcomePopup === false ? true : false })}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                    data.showWelcomePopup !== false
+                      ? "border-blue-300 bg-blue-100 text-blue-800"
+                      : "border-slate-300 bg-white text-slate-600"
+                  }`}
+                >
+                  {data.showWelcomePopup !== false ? "ON" : "OFF"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              {data.shopImageUrl ? (
+                <img
+                  src={apiUrl(data.shopImageUrl)}
+                  alt="Shop preview"
+                  className="h-16 w-24 rounded-lg border border-slate-200 object-cover bg-white"
+                />
+              ) : (
+                <div className="flex h-16 w-24 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-[11px] text-slate-400">
+                  No Photo
+                </div>
+              )}
+              <div className="flex-1 min-w-[200px] space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="pf-btn-secondary cursor-pointer px-3 py-1.5 text-xs">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {uploadingImg ? "Uploading…" : "Upload Shop Photo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleShopImageUpload(e.target.files?.[0])}
+                    />
+                  </label>
+                  {data.shopImageUrl && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-rose-600 hover:underline"
+                      onClick={() => setForm({ ...data, shopImageUrl: "" })}
+                    >
+                      Remove Photo
+                    </button>
+                  )}
+                </div>
+                <input
+                  className="pf-input text-xs"
+                  placeholder="Or paste image URL (https://...)"
+                  value={String(data.shopImageUrl ?? "")}
+                  onChange={(e) => setForm({ ...data, shopImageUrl: e.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+
+          {previewPopup && (
+            <div
+              onClick={() => setPreviewPopup(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+            >
+              <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white text-center shadow-2xl">
+                {data.shopImageUrl ? (
+                  <img src={apiUrl(data.shopImageUrl)} alt={data.shopName} className="h-44 w-full object-cover" />
+                ) : (
+                  <div className="flex h-36 items-center justify-center bg-gradient-to-br from-blue-900 to-blue-600 text-lg font-bold text-white">
+                    {data.shopName}
+                  </div>
+                )}
+                <div className="px-6 py-5">
+                  <h3 className="text-xl font-bold text-slate-900">{data.shopName}</h3>
+                  <p className="mt-1 text-xs text-slate-500">{data.tagline}</p>
+                  {data.address && <p className="mt-2 text-xs font-medium text-slate-700">{data.address}</p>}
+                  <p className="mt-3 text-[11px] text-slate-400">Auto-closes in 2 seconds…</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             {(
@@ -1509,6 +1858,206 @@ export function SettingsQrView({ health }: { health?: HealthInfo }) {
           </div>
         </div>
       </div>
+
+      {/* Supabase Database & File Storage Usage Card */}
+      {storageQ.data && (
+        <div className="pf-card p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Database &amp; Storage Usage
+              </h3>
+              <p className="text-xs text-slate-500">
+                {storageQ.data.source === "POSTGRESQL"
+                  ? "Connected to Supabase PostgreSQL (500 MB Free Tier limit)"
+                  : "Running on Local Persistent Store (measured against 500 MB Supabase Free Tier reference)"}
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                storageQ.data.source === "POSTGRESQL"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              {storageQ.data.source === "POSTGRESQL" ? "Supabase Live" : "Local Store"}
+            </span>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {/* Database Bar */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-semibold text-slate-900">Database Space</span>
+                <span className="font-mono-num text-xs font-bold text-blue-700">
+                  {storageQ.data.database.usedMb.toFixed(2)} MB / {storageQ.data.database.limitMb} MB
+                </span>
+              </div>
+              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full ${
+                    storageQ.data.database.usedPct >= 90
+                      ? "bg-rose-500"
+                      : storageQ.data.database.usedPct >= 75
+                        ? "bg-amber-500"
+                        : "bg-emerald-600"
+                  }`}
+                  style={{ width: `${Math.max(2, storageQ.data.database.usedPct)}%` }}
+                />
+              </div>
+              <div className="mt-2 flex justify-between text-xs text-slate-600">
+                <span>
+                  <strong className="font-mono-num text-slate-900">
+                    {storageQ.data.database.remainingMb.toFixed(2)} MB
+                  </strong>{" "}
+                  remaining
+                </span>
+                <span className="font-mono-num">{storageQ.data.database.usedPct}% used</span>
+              </div>
+            </div>
+
+            {/* Uploaded Files Bar */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-semibold text-slate-900">
+                  Uploaded Files ({storageQ.data.uploads.filesCount})
+                </span>
+                <span className="font-mono-num text-xs font-bold text-blue-700">
+                  {storageQ.data.uploads.usedMb.toFixed(2)} MB / {storageQ.data.uploads.limitMb} MB
+                </span>
+              </div>
+              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full ${
+                    storageQ.data.uploads.usedPct >= 90
+                      ? "bg-rose-500"
+                      : storageQ.data.uploads.usedPct >= 75
+                        ? "bg-amber-500"
+                        : "bg-blue-600"
+                  }`}
+                  style={{ width: `${Math.max(2, storageQ.data.uploads.usedPct)}%` }}
+                />
+              </div>
+              <div className="mt-2 flex justify-between text-xs text-slate-600">
+                <span>
+                  <strong className="font-mono-num text-slate-900">
+                    {storageQ.data.uploads.remainingMb.toFixed(2)} MB
+                  </strong>{" "}
+                  remaining
+                </span>
+                <span className="font-mono-num">{storageQ.data.uploads.usedPct}% used</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Record Counts */}
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+            {(
+              [
+                ["Orders", storageQ.data.counts.orders],
+                ["Docs", storageQ.data.counts.documents],
+                ["Printers", storageQ.data.counts.printers],
+                ["Inventory", storageQ.data.counts.inventory],
+                ["Expenses", storageQ.data.counts.expenses],
+                ["Users", storageQ.data.counts.users],
+                ["Audit Logs", storageQ.data.counts.auditLogs],
+                ["Alerts", storageQ.data.counts.notifications],
+              ] as const
+            ).map(([label, val]) => (
+              <div key={label} className="rounded-lg border border-slate-200 bg-white p-2.5 text-center">
+                <p className="font-mono-num text-base font-bold text-slate-900">{val}</p>
+                <p className="text-[11px] text-slate-500">{label}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Delete Files to Free Up Storage */}
+          <div className="mt-6 border-t border-slate-200 pt-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">Manage Uploaded Files</h4>
+                <p className="text-xs text-slate-500">
+                  Delete old customer PDFs/images to free up storage. Billing &amp; order history stay intact.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cleaning || (filesQ.data?.length ?? 0) === 0}
+                onClick={cleanupCompletedFiles}
+                className="pf-btn-danger text-xs"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {cleaning ? "Cleaning…" : "Delete Completed Files"}
+              </button>
+            </div>
+
+            {cleanupMsg && (
+              <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                {cleanupMsg}
+              </p>
+            )}
+
+            {(filesQ.data?.length ?? 0) === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500">
+                No uploaded files stored right now.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 font-medium text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">File Name</th>
+                      <th className="px-3 py-2.5">Order</th>
+                      <th className="px-3 py-2.5">Size</th>
+                      <th className="px-3 py-2.5">Uploaded</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {(filesQ.data ?? []).map((f) => {
+                      const sizeMb = (f.sizeBytes / (1024 * 1024)).toFixed(2);
+                      const isShopPhoto = Boolean(data.shopImageUrl?.includes(f.id));
+                      return (
+                        <tr key={f.id}>
+                          <td className="max-w-[220px] truncate px-4 py-2.5 font-medium text-slate-900">
+                            {f.originalName}
+                            {isShopPhoto && (
+                              <span className="ml-1.5 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                Shop Photo
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600">
+                            {f.linkedOrderToken ? (
+                              <span>
+                                <strong className="font-mono-num text-blue-700">{f.linkedOrderToken}</strong>{" "}
+                                ({f.linkedOrderStatus})
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Unlinked</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono-num text-slate-700">{sizeMb} MB</td>
+                          <td className="px-3 py-2.5 text-slate-500">{timeAgo(f.createdAt)}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => deleteSingleFile(f.id, f.originalName)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-1 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1526,6 +2075,41 @@ export function AuditAndUsersView() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("STAFF");
   const [userErr, setUserErr] = useState("");
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwMsg, setPwMsg] = useState("");
+  const [pwErr, setPwErr] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwErr("");
+    setPwMsg("");
+    if (newPassword.length < 8) {
+      return setPwErr("New password must be at least 8 characters.");
+    }
+    if (newPassword !== confirmPassword) {
+      return setPwErr("New password and confirmation do not match.");
+    }
+    setPwSaving(true);
+    try {
+      await apiFetch("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPwMsg("Password updated successfully.");
+      qc.invalidateQueries({ queryKey: ["audit-logs"] });
+    } catch (err) {
+      setPwErr((err as Error).message);
+    } finally {
+      setPwSaving(false);
+    }
+  }
 
   async function addUser(e: React.FormEvent) {
     e.preventDefault();
@@ -1555,9 +2139,66 @@ export function AuditAndUsersView() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-slate-900">Team & Audit Logs</h2>
-        <p className="text-sm text-slate-500">Manage staff accounts and review all privileged actions</p>
+        <h2 className="text-xl font-bold text-slate-900">Team &amp; Audit Logs</h2>
+        <p className="text-sm text-slate-500">Change your admin password, manage staff accounts &amp; review activity</p>
       </div>
+
+      {/* Change Admin Password Card */}
+      <form onSubmit={handleChangePassword} autoComplete="off" className="pf-card p-5">
+        <h3 className="mb-1 text-sm font-bold text-slate-900">Change Admin Password</h3>
+        <p className="mb-4 text-xs text-slate-500">
+          Update your password regularly (minimum 8 characters, stored securely with Argon2).
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="pf-label">Current Password</label>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              className="pf-input"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Current password"
+            />
+          </div>
+          <div>
+            <label className="pf-label">New Password</label>
+            <input
+              type="password"
+              required
+              autoComplete="new-password"
+              className="pf-input"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Min 8 characters"
+            />
+          </div>
+          <div>
+            <label className="pf-label">Confirm New Password</label>
+            <input
+              type="password"
+              required
+              autoComplete="new-password"
+              className="pf-input"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+            />
+          </div>
+        </div>
+        {pwErr && <p className="mt-2.5 text-xs font-medium text-rose-600">{pwErr}</p>}
+        {pwMsg && (
+          <p className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+            <CheckCircle2 className="h-4 w-4" /> {pwMsg}
+          </p>
+        )}
+        <div className="mt-4">
+          <button type="submit" disabled={pwSaving} className="pf-btn-primary text-xs">
+            {pwSaving ? "Updating…" : "Update Password"}
+          </button>
+        </div>
+      </form>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="pf-card p-5">

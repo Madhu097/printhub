@@ -39,6 +39,8 @@ export interface ShopSettingRecord {
   currencySymbol: string;
   isOpen: boolean;
   closedMessage: string;
+  shopImageUrl?: string;
+  showWelcomePopup?: boolean;
   updatedAt: string;
 }
 

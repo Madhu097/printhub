@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   Clock,
   FileText,
   Layers,
+  MapPin,
+  Phone,
+  Plus,
   Printer,
   QrCode,
   Search,
@@ -15,7 +19,7 @@ import {
   UploadCloud,
   Zap,
 } from "lucide-react";
-import { apiFetch, fileToBase64, fmtMoney, ORDER_STATUS_META, PAYMENT_STATUS_META } from "../api";
+import { apiFetch, apiUrl, fileToBase64, fmtMoney, ORDER_STATUS_META, PAYMENT_STATUS_META } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import type { FulfillmentType, Order, OrderItemInput, OrderQuote, PublicConfig } from "../types";
 
@@ -27,6 +31,7 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
   const [mode, setMode] = useState<"order" | "track" | "done">(initialMode);
   const [items, setItems] = useState<OrderItemInput[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState("");
   const [uploadError, setUploadError] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -49,12 +54,23 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
   const [trackedQr, setTrackedQr] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showPopup, setShowPopup] = useState(false);
+  const popupShownRef = useRef(false);
 
   const configQ = useQuery({
     queryKey: ["public-config"],
     queryFn: () => apiFetch<PublicConfig>("/api/public/config"),
     refetchInterval: 5000,
   });
+
+  useEffect(() => {
+    if (!configQ.data || popupShownRef.current || mode !== "order") return;
+    popupShownRef.current = true;
+    if (configQ.data.showWelcomePopup === false) return;
+    setShowPopup(true);
+    const timer = setTimeout(() => setShowPopup(false), 2000);
+    return () => clearTimeout(timer);
+  }, [configQ.data, mode]);
 
   const isShopOpen = configQ.data?.isOpen !== false;
 
@@ -76,11 +92,14 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
 
   async function handleFilesSelected(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
     setUploading(true);
     setUploadError("");
     try {
       const added: OrderItemInput[] = [];
-      for (const file of Array.from(fileList)) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setUploadProgress(`Uploading ${i + 1} of ${files.length}: ${file.name}`);
         const dataBase64 = await fileToBase64(file);
         const doc = await apiFetch<{
           id: string;
@@ -117,6 +136,7 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
       setUploadError((err as Error).message);
     } finally {
       setUploading(false);
+      setUploadProgress("");
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -151,6 +171,9 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
     e.preventDefault();
     setSubmitError("");
     if (!customerName.trim()) return setSubmitError("Please enter your name.");
+    if (fulfillment === "DELIVERY" && !customerPhone.trim()) {
+      return setSubmitError("Phone number is required for home delivery.");
+    }
     if (items.length === 0) return setSubmitError("Upload at least one file to print.");
     setSubmitting(true);
     try {
@@ -377,6 +400,70 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
 
   return (
     <div className="min-h-screen bg-[#F6F7F9]">
+      {/* 2-Second Welcome Shop Popup (shown when customer scans QR) */}
+      {showPopup && (
+        <div
+          onClick={() => setShowPopup(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-white text-center shadow-2xl"
+          >
+            {configQ.data?.shopImageUrl ? (
+              <div className="h-44 w-full bg-slate-100">
+                <img
+                  src={apiUrl(configQ.data.shopImageUrl)}
+                  alt={configQ.data.shopName}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <div className="flex h-36 items-center justify-center bg-gradient-to-br from-blue-900 to-blue-600">
+                <BrandLogo size={76} className="shadow-lg" />
+              </div>
+            )}
+            <div className="px-6 py-5">
+              <span
+                className={`mb-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  isShopOpen ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${isShopOpen ? "bg-emerald-500" : "bg-rose-500"}`} />
+                {isShopOpen ? "OPEN NOW" : "CURRENTLY CLOSED"}
+              </span>
+              <h2 className="text-xl font-bold text-slate-900">
+                {configQ.data?.shopName || "Vinayaka PrintHub"}
+              </h2>
+              {configQ.data?.tagline && (
+                <p className="mt-0.5 text-xs text-slate-500">{configQ.data.tagline}</p>
+              )}
+              {configQ.data?.address && (
+                <p className="mt-2.5 inline-flex items-center justify-center gap-1 text-xs font-medium text-slate-700">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                  {configQ.data.address}
+                </p>
+              )}
+              {configQ.data?.phone && (
+                <p className="mt-1 inline-flex items-center justify-center gap-1 text-xs text-slate-500">
+                  <Phone className="h-3 w-3 text-slate-400" /> {configQ.data.phone}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowPopup(false)}
+                className="mt-4 block w-full rounded-lg bg-slate-100 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200"
+              >
+                Continue to Upload
+              </button>
+            </div>
+            <div className="h-1 w-full bg-slate-100">
+              <div className="h-full animate-pulse bg-blue-600" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur no-print">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
@@ -448,8 +535,115 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
           </div>
         ) : (
           <>
-            {/* Status Strip */}
-            {!isShopOpen ? (
+            {/* Shop Promotion Hero Card (seen immediately on QR scan) */}
+            <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="bg-gradient-to-r from-blue-900 via-blue-700 to-blue-600 px-5 py-6 text-white sm:px-7">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="max-w-xl">
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      {isShopOpen ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-300/40">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                          Open Now · {configQ.data?.printersOnline ?? 1} Printers Ready
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/90 px-2.5 py-0.5 text-xs font-semibold text-white">
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          Currently Closed
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium text-blue-50">
+                        <Clock className="h-3 w-3" /> Queue: {configQ.data?.activeQueue ?? 0}
+                      </span>
+                    </div>
+                    <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                      {configQ.data?.shopName || "Vinayaka PrintHub"}
+                    </h2>
+                    <p className="mt-1 text-sm text-blue-100">
+                      {configQ.data?.tagline ||
+                        "Fast, crisp Xerox, color printing, binding & lamination right from your phone."}
+                    </p>
+                  </div>
+
+                  {configQ.data?.priceRules && (
+                    <div className="rounded-xl bg-white/10 px-4 py-2.5 text-right backdrop-blur-sm">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-blue-100">
+                        Starting from
+                      </p>
+                      <p className="font-mono-num text-2xl font-bold text-white">
+                        {symbol}
+                        {configQ.data.priceRules.bwSingleA4}
+                        <span className="text-xs font-normal text-blue-100"> / page</span>
+                      </p>
+                      <p className="text-[11px] text-emerald-200">
+                        {configQ.data.priceRules.bulkDiscountPct}% off {configQ.data.priceRules.bulkThreshold}+ pages
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Shop Contact & Address Bar */}
+                {(configQ.data?.phone || configQ.data?.address) && (
+                  <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-white/15 pt-3 text-xs text-blue-50">
+                    {configQ.data?.phone && (
+                      <a
+                        href={`tel:${configQ.data.phone}`}
+                        className="inline-flex items-center gap-1.5 font-medium hover:text-white hover:underline"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-blue-200" /> {configQ.data.phone}
+                      </a>
+                    )}
+                    {configQ.data?.address && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 text-blue-200" /> {configQ.data.address}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Services Highlight Grid */}
+              <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 bg-white sm:grid-cols-4 sm:divide-y-0">
+                <div className="p-3.5">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Printer className="h-3.5 w-3.5 text-blue-600" /> Xerox &amp; Prints
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    B&amp;W {symbol}
+                    {configQ.data?.priceRules?.bwSingleA4 ?? 2} · Color {symbol}
+                    {configQ.data?.priceRules?.colorSingleA4 ?? 10}/pg
+                  </p>
+                </div>
+                <div className="p-3.5">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <BookOpen className="h-3.5 w-3.5 text-blue-600" /> Binding
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Spiral from {symbol}
+                    {configQ.data?.priceRules?.bindingSpiral ?? 35} &amp; Hardbound
+                  </p>
+                </div>
+                <div className="p-3.5">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Sparkles className="h-3.5 w-3.5 text-blue-600" /> Lamination
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    ID Cards, Certs &amp; 4×6 Photos
+                  </p>
+                </div>
+                <div className="p-3.5">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Truck className="h-3.5 w-3.5 text-blue-600" /> Pickup &amp; Delivery
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Instant token · Up to {configQ.data?.deliveryRadiusKm ?? 10} km
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Closed Alert Banner */}
+            {!isShopOpen && (
               <div className="mb-6 rounded-xl border border-rose-200 bg-rose-50 px-5 py-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-3 py-1 text-xs font-bold text-white">
@@ -460,28 +654,6 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
                     {configQ.data?.closedMessage ||
                       "Shop is currently closed. Please check back during working hours."}
                   </p>
-                </div>
-              </div>
-            ) : (
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
-                <div className="flex flex-wrap items-center gap-4">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    Shop Open · {configQ.data?.printersOnline ?? 3} Printers Ready
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-slate-600">
-                    <Clock className="h-4 w-4 text-slate-400" />
-                    Active Queue: <strong className="text-slate-900">{configQ.data?.activeQueue ?? 0}</strong> orders
-                  </span>
-                  {configQ.data?.priceRules && (
-                    <span className="inline-flex items-center gap-1.5 text-slate-600">
-                      <Sparkles className="h-4 w-4 text-blue-500" />
-                      B&W from {symbol}
-                      {configQ.data.priceRules.bwSingleA4}/pg · Color from {symbol}
-                      {configQ.data.priceRules.colorSingleA4}/pg · {configQ.data.priceRules.bulkDiscountPct}% off{" "}
-                      {configQ.data.priceRules.bulkThreshold}+ pgs
-                    </span>
-                  )}
                 </div>
               </div>
             )}
@@ -522,18 +694,52 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
                       <UploadCloud className="h-5 w-5" />
                     </div>
                     <p className="text-sm font-semibold text-slate-900">
-                      {uploading ? "Uploading & detecting pages…" : "Click to upload or drag & drop files here"}
+                      {uploading
+                        ? uploadProgress || "Uploading & detecting pages…"
+                        : "Tap to select one or multiple files"}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                      Stored securely on the shop computer only — no cloud sharing
+                      Hold Ctrl / tap multiple items to upload PDFs, photos &amp; docs together
                     </p>
+                    {items.length > 0 && (
+                      <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800">
+                        <Plus className="h-3.5 w-3.5" /> Add more files ({items.length} added)
+                      </span>
+                    )}
                   </div>
 
                   {uploadError && <p className="mt-3 text-sm text-rose-600">{uploadError}</p>}
 
+                  {/* Items List Header */}
+                  {items.length > 0 && (
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-700">
+                        {items.length} file{items.length > 1 ? "s" : ""} selected for printing
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="pf-btn-secondary px-3 py-1 text-xs"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add More Files
+                        </button>
+                        {items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setItems([])}
+                            className="text-xs font-medium text-rose-600 hover:underline"
+                          >
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Items List */}
                   {items.length > 0 && (
-                    <div className="mt-5 space-y-4">
+                    <div className="mt-3 space-y-4">
                       {items.map((item, idx) => {
                         const quoted = quoteQ.data?.items[idx];
                         return (
@@ -686,10 +892,17 @@ export function CustomerPortal({ initialMode = "order" }: Props) {
                       />
                     </div>
                     <div>
-                      <label className="pf-label">Phone Number</label>
+                      <label className="pf-label">
+                        Phone Number{" "}
+                        {fulfillment === "DELIVERY" ? (
+                          <span className="text-rose-600">* (required for delivery)</span>
+                        ) : (
+                          <span className="text-slate-400">(optional for pickup)</span>
+                        )}
+                      </label>
                       <input
                         className="pf-input"
-                        placeholder="e.g. 9845011223"
+                        placeholder={fulfillment === "DELIVERY" ? "Required for delivery updates" : "Optional"}
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                       />

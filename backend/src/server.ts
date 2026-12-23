@@ -239,6 +239,8 @@ app.get(
       isOpen: db.settings.isOpen !== false,
       closedMessage:
         db.settings.closedMessage || "Shop is currently closed. Please check back during working hours.",
+      shopImageUrl: db.settings.shopImageUrl || "",
+      showWelcomePopup: db.settings.showWelcomePopup !== false,
       priceRules: db.priceRules,
       printersOnline: db.printers.filter((p) => p.status !== "OFFLINE").length,
       activeQueue: db.orders.filter((o) => ["PENDING", "PRINTING"].includes(o.status)).length,
@@ -290,6 +292,38 @@ app.post(
 app.get("/api/auth/me", (req, res) => {
   res.json({ user: req.session.user ?? null });
 });
+
+app.post(
+  "/api/auth/change-password",
+  requireAuth,
+  rateLimit({ windowMs: 15 * 60 * 1000, limit: 15 }),
+  safeHandler(async (req, res) => {
+    const { currentPassword, newPassword } = req.body as {
+      currentPassword?: string;
+      newPassword?: string;
+    };
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: "Current password and new password are required" });
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: "New password must be at least 8 characters" });
+    }
+    const db = getStore();
+    const user = db.users.find((u) => u.id === req.session.user!.id);
+    if (!user) return res.status(404).json({ error: "Account not found" });
+
+    const ok = await argon2.verify(user.passwordHash, currentPassword);
+    if (!ok) {
+      return res.status(401).json({ error: "Current password is incorrect" });
+    }
+
+    user.passwordHash = await argon2.hash(newPassword);
+    user.updatedAt = new Date().toISOString();
+    addAudit(user.id, user.displayName, "PASSWORD_CHANGE", "account", { email: user.email });
+    saveStore();
+    res.json({ ok: true });
+  })
+);
 
 // ---------------------------------------------------------------------------
 // File Uploads & Previews (local private storage)
@@ -1094,6 +1128,8 @@ app.put(
     }
     if (typeof b.isOpen === "boolean") db.settings.isOpen = b.isOpen;
     if (typeof b.closedMessage === "string") db.settings.closedMessage = b.closedMessage;
+    if (typeof b.shopImageUrl === "string") db.settings.shopImageUrl = b.shopImageUrl.trim();
+    if (typeof b.showWelcomePopup === "boolean") db.settings.showWelcomePopup = b.showWelcomePopup;
     db.settings.updatedAt = new Date().toISOString();
     addAudit(req.session.user!.id, req.session.user!.displayName, "UPDATE_SETTINGS", "shop-settings");
     saveStore();
@@ -1168,6 +1204,211 @@ app.post(
     }
     saveStore();
     res.json({ ok: true });
+  })
+);
+
+app.get(
+  "/api/admin/storage-stats",
+  requireAdmin,
+  safeHandler(async (_req, res) => {
+    const db = getStore();
+    const dbLimitMb = Number(process.env.SUPABASE_DB_LIMIT_MB ?? 500);
+    const filesLimitMb = Number(process.env.STORAGE_FILES_LIMIT_MB ?? 1024);
+
+    let dbUsedBytes = 0;
+    let dbSource: "POSTGRESQL" | "LOCAL_STORE" = "LOCAL_STORE";
+    if (postgresConnected) {
+      try {
+        const { prisma } = await import("./prisma.js");
+        const rows = await prisma.$queryRaw<Array<{ size: bigint | number }>>`
+          SELECT pg_database_size(current_database()) AS size
+        `;
+        if (rows?.[0]?.size !== undefined) {
+          dbUsedBytes = Number(rows[0].size);
+          dbSource = "POSTGRESQL";
+        }
+      } catch {
+        dbSource = "LOCAL_STORE";
+      }
+    }
+
+    if (dbSource === "LOCAL_STORE") {
+      try {
+        const dbFile = path.join(env.dataDir, "printflow-db.json");
+        if (fs.existsSync(dbFile)) dbUsedBytes = fs.statSync(dbFile).size;
+      } catch {
+        dbUsedBytes = 0;
+      }
+    }
+
+    let uploadsBytes = 0;
+    let uploadsFiles = 0;
+    try {
+      if (fs.existsSync(UPLOADS_DIR)) {
+        for (const name of fs.readdirSync(UPLOADS_DIR)) {
+          const stat = fs.statSync(path.join(UPLOADS_DIR, name));
+          if (stat.isFile()) {
+            uploadsFiles += 1;
+            uploadsBytes += stat.size;
+          }
+        }
+      }
+    } catch {
+      // Ignore fs errors
+    }
+
+    const dbUsedMb = round2(dbUsedBytes / (1024 * 1024));
+    const dbRemainingMb = round2(Math.max(0, dbLimitMb - dbUsedMb));
+    const dbUsedPct = dbLimitMb > 0 ? round2(Math.min(100, (dbUsedMb / dbLimitMb) * 100)) : 0;
+
+    const uploadsUsedMb = round2(uploadsBytes / (1024 * 1024));
+    const uploadsRemainingMb = round2(Math.max(0, filesLimitMb - uploadsUsedMb));
+    const uploadsUsedPct =
+      filesLimitMb > 0 ? round2(Math.min(100, (uploadsUsedMb / filesLimitMb) * 100)) : 0;
+
+    res.json({
+      source: dbSource,
+      database: {
+        usedBytes: dbUsedBytes,
+        usedMb: dbUsedMb,
+        limitMb: dbLimitMb,
+        remainingMb: dbRemainingMb,
+        usedPct: dbUsedPct,
+      },
+      uploads: {
+        filesCount: uploadsFiles,
+        usedBytes: uploadsBytes,
+        usedMb: uploadsUsedMb,
+        limitMb: filesLimitMb,
+        remainingMb: uploadsRemainingMb,
+        usedPct: uploadsUsedPct,
+      },
+      counts: {
+        orders: db.orders.length,
+        documents: db.documents.length,
+        printers: db.printers.length,
+        inventory: db.inventory.length,
+        expenses: db.expenses.length,
+        users: db.users.length,
+        auditLogs: db.auditLogs.length,
+        notifications: db.notifications.length,
+      },
+    });
+  })
+);
+
+app.get("/api/admin/files", requireAdmin, (_req, res) => {
+  const db = getStore();
+  const files = db.documents.map((d) => {
+    const linkedOrder = db.orders.find((o) => o.items.some((i) => i.documentId === d.id));
+    const filePath = path.join(UPLOADS_DIR, d.storedName);
+    const existsOnDisk = fs.existsSync(filePath);
+    return {
+      id: d.id,
+      originalName: d.originalName,
+      mimeType: d.mimeType,
+      sizeBytes: d.sizeBytes,
+      pageCount: d.pageCount,
+      createdAt: d.createdAt,
+      existsOnDisk,
+      linkedOrderToken: linkedOrder?.token ?? null,
+      linkedOrderStatus: linkedOrder?.status ?? null,
+    };
+  });
+  res.json(files);
+});
+
+app.delete(
+  "/api/admin/files/:id",
+  requireAdmin,
+  safeHandler((req, res) => {
+    const db = getStore();
+    const doc = db.documents.find((d) => d.id === req.params.id);
+    if (!doc) return res.status(404).json({ error: "File not found" });
+
+    const filePath = path.join(UPLOADS_DIR, doc.storedName);
+    let freedBytes = doc.sizeBytes;
+    if (fs.existsSync(filePath)) {
+      freedBytes = fs.statSync(filePath).size;
+      fs.unlinkSync(filePath);
+    }
+
+    db.documents = db.documents.filter((d) => d.id !== doc.id);
+    for (const o of db.orders) {
+      for (const item of o.items) {
+        if (item.documentId === doc.id) {
+          item.documentId = undefined;
+        }
+      }
+    }
+    addAudit(req.session.user!.id, req.session.user!.displayName, "DELETE_FILE", doc.originalName, {
+      freedBytes,
+    });
+    saveStore();
+    res.json({ ok: true, freedBytes, freedMb: round2(freedBytes / (1024 * 1024)) });
+  })
+);
+
+app.post(
+  "/api/admin/files/cleanup-completed",
+  requireAdmin,
+  safeHandler((req, res) => {
+    const db = getStore();
+    const activeDocIds = new Set<string>();
+    for (const o of db.orders) {
+      if (o.status === "PENDING" || o.status === "PRINTING" || o.status === "READY") {
+        for (const item of o.items) {
+          if (item.documentId) activeDocIds.add(item.documentId);
+        }
+      }
+    }
+
+    let deletedCount = 0;
+    let freedBytes = 0;
+    const keptDocs = [];
+
+    for (const doc of db.documents) {
+      const linkedOrder = db.orders.find((o) => o.items.some((i) => i.documentId === doc.id));
+      const isCompletedOrOrphan =
+        !activeDocIds.has(doc.id) &&
+        (!linkedOrder || linkedOrder.status === "COMPLETED" || linkedOrder.status === "CANCELLED");
+
+      if (isCompletedOrOrphan && doc.id !== "shop-image") {
+        // Never delete the currently active shop welcome image
+        if (db.settings.shopImageUrl?.includes(doc.id)) {
+          keptDocs.push(doc);
+          continue;
+        }
+        const filePath = path.join(UPLOADS_DIR, doc.storedName);
+        if (fs.existsSync(filePath)) {
+          freedBytes += fs.statSync(filePath).size;
+          fs.unlinkSync(filePath);
+        } else {
+          freedBytes += doc.sizeBytes;
+        }
+        deletedCount += 1;
+        for (const o of db.orders) {
+          for (const item of o.items) {
+            if (item.documentId === doc.id) item.documentId = undefined;
+          }
+        }
+      } else {
+        keptDocs.push(doc);
+      }
+    }
+
+    db.documents = keptDocs;
+    if (deletedCount > 0) {
+      addAudit(
+        req.session.user!.id,
+        req.session.user!.displayName,
+        "CLEANUP_FILES",
+        "uploads",
+        { deletedCount, freedBytes }
+      );
+      saveStore();
+    }
+    res.json({ deletedCount, freedBytes, freedMb: round2(freedBytes / (1024 * 1024)) });
   })
 );
 

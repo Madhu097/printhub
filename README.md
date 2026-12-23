@@ -1,25 +1,77 @@
-# PrintFlow
+# Vinayaka PrintHub (PrintFlow)
 
-Local-first smart printing and Xerox management for Windows 11. Core operations use the shop computer, PostgreSQL and local filesystem; internet is optional.
+Smart printing and Xerox management software with a **Customer Upload Portal**, **Live Order Tracker**, **Walk-in POS**, **Print Queue**, **Automatic Paper Inventory**, **Expenses & Analytics**, and **UPI/Portal QR Codes**.
 
-## Current implementation
+Supports **both**:
+- **Local Shop Server** (works offline on Windows 11)
+- **Online Cloud** (`Frontend = Vercel` · `Backend = Render` · `Database = Supabase PostgreSQL`)
 
-This is an incomplete, unverified prototype. Phase 1 contains source for an API, authentication, shop settings, QR generation and a React admin shell, but the build and database flows have not passed validation. The static preview is a mockup. Do not use this project for real customer documents, payments or orders. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+---
 
-## Quick start (Windows PowerShell)
+## How to Run Locally (Windows PowerShell)
 
-1. Install Node.js LTS, PostgreSQL, Python and Git from the links in [docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md).
-2. Copy `.env.example` to `.env`, set a strong database password and `SESSION_SECRET`.
-3. Create the database and role, then run:
-   ```powershell
-   npm install
-   npm run prisma:generate -w backend
-   npm run prisma:migrate -w backend -- --name init
-   npm run prisma:seed -w backend
-   npm run dev
-   ```
-4. Open `http://localhost:5173` and sign in with the seeded credentials from `.env` (change the password immediately).
+### 1. First-Time Setup
+```powershell
+npm install
+npm run prisma:generate -w backend
+```
+*(No `.env` or PostgreSQL required to start locally — PrintFlow runs out of the box on a persistent local store in `data/`.)*
 
-Production deployment is not yet supported or validated.
+### 2. Start Development Server (Frontend + Backend)
+```powershell
+npm run dev
+```
+Open in your browser:
+- **Customer Upload Portal:** `http://localhost:5173/#/order`
+- **Order Tracker:** `http://localhost:5173/#/track`
+- **Admin Dashboard:** `http://localhost:5173/#/admin`
+- **Backend API Health:** `http://localhost:5000/api/health`
 
-For production scripts, security notes, licensing and external-service limitations see `docs/`.
+### Default Login Credentials
+- **Admin:** `admin@printflow.local` / `ChangeThisBeforeProduction!`
+- **Staff:** `staff@printflow.local` / `StaffPass123!`
+
+*(Change passwords immediately in production.)*
+
+---
+
+## Local Production Build & Start (Single Origin)
+
+```powershell
+.\scripts\deploy-start.ps1
+```
+Or manually:
+```powershell
+npm run build
+$env:NODE_ENV="production"
+npm start
+```
+Serves everything from `http://localhost:5000` (`/#/order`, `/#/track`, `/#/admin`).
+
+---
+
+## Useful Commands
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Run backend (`:5000`) and frontend (`:5173`) together |
+| `npm run build` | Build both backend and frontend for production |
+| `npm start` | Start the compiled production backend (`backend/dist/src/server.js`) |
+| `npm run lint` | Type-check backend and frontend |
+| `npm run prisma:generate -w backend` | Regenerate Prisma Client |
+| `npx --workspace backend prisma db push` | Push Prisma schema to PostgreSQL / Supabase |
+
+---
+
+## Optional PostgreSQL / Supabase Setup
+
+Copy `.env.example` to `.env` (or `backend/.env`), set `DATABASE_URL`, and push the schema:
+```powershell
+$env:DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/postgres"
+npm run prisma:generate -w backend
+npx --workspace backend prisma db push
+```
+
+## Online Cloud Deployment (Vercel + Render + Supabase)
+
+See [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md) for step-by-step instructions.

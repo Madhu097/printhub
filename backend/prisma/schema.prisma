@@ -80,6 +80,8 @@ model ShopSetting {
   currencySymbol     String   @default("₹")
   isOpen             Boolean  @default(true)
   closedMessage      String   @default("Shop is currently closed. Please check back during working hours.")
+  shopImageUrl       String?
+  showWelcomePopup   Boolean  @default(true)
   updatedAt          DateTime @updatedAt
 }
 

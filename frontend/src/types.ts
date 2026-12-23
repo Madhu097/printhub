@@ -45,6 +45,8 @@ export interface PublicConfig {
   currencySymbol: string;
   isOpen: boolean;
   closedMessage: string;
+  shopImageUrl?: string;
+  showWelcomePopup?: boolean;
   priceRules: PriceRule;
   printersOnline: number;
   activeQueue: number;
@@ -66,6 +68,8 @@ export interface ShopSetting {
   currencySymbol: string;
   isOpen: boolean;
   closedMessage: string;
+  shopImageUrl?: string;
+  showWelcomePopup?: boolean;
   updatedAt: string;
 }
 
